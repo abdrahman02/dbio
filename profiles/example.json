@@ -7,6 +7,7 @@
     "password": "GANTI_ATAU_PAKAI_ENV_DB_PASSWORD"
   },
   "schema": "ganti_schema",
+  "staging_schema": null,
   "normalize": {
     "date_empty": "null",
     "timedelta_to_time": false,
@@ -27,5 +28,6 @@
     "confirm": true,
     "fast": "auto",
     "fast_threshold": 5000
-  }
+  },
+  "preflight": true
 }

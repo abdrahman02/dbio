@@ -152,5 +152,30 @@ class TestLain(unittest.TestCase):
             Path(nama).unlink(missing_ok=True)
 
 
+class TestGrants(unittest.TestCase):
+    def test_global_all(self):
+        grants = dbio.parse_grants("GRANT ALL PRIVILEGES ON *.* TO 'root'@'localhost'")
+        self.assertTrue(dbio.has_privilege(grants, "SELECT", "apa_saja", "tabel"))
+        self.assertTrue(dbio.has_privilege(grants, "DROP", "apa_saja"))
+
+    def test_database_dan_tabel(self):
+        teks = "\n".join([
+            "GRANT SELECT, INSERT ON `db1`.* TO 'u'@'%'",
+            "GRANT UPDATE ON `db1`.`tbl` TO 'u'@'%'",
+        ])
+        grants = dbio.parse_grants(teks)
+        self.assertTrue(dbio.has_privilege(grants, "SELECT", "db1", "tbl"))
+        self.assertTrue(dbio.has_privilege(grants, "UPDATE", "db1", "tbl"))
+        self.assertFalse(dbio.has_privilege(grants, "UPDATE", "db1", "lain"))
+        self.assertFalse(dbio.has_privilege(grants, "DELETE", "db1"))
+
+    def test_usage_tidak_dihitung(self):
+        grants = dbio.parse_grants("GRANT USAGE ON *.* TO 'u'@'%'")
+        self.assertFalse(dbio.has_privilege(grants, "SELECT", "db1"))
+
+    def test_format_tidak_dikenal(self):
+        self.assertEqual(dbio.parse_grants("bukan grant"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
