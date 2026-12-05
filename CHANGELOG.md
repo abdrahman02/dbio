@@ -6,6 +6,22 @@ dan [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-05
+
+### Changed
+
+- Kode dipecah menjadi paket `dbio/`: `connection`, `schema`, `normalize`,
+  `filters`, `models`, `config`, `reader`, `duplicates`, `planner`, `staging`,
+  `backup`, `audit`, `privileges`, `applier`, dan `cli`.
+- `pyproject.toml` memakai package discovery dan entry point `dbio.cli:main`.
+- Launcher memakai `python -m dbio`.
+
+### Added
+
+- Entry point `python -m dbio`.
+- `dbio.py` di root dipertahankan sebagai shim kompatibilitas.
+- Tes konsistensi versi paket dengan `pyproject.toml`.
+
 ## [2.4.0] - 2026-12-05
 
 ### Added

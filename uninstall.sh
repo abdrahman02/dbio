@@ -9,7 +9,7 @@ if [ ! -f "${LAUNCHER}" ]; then
   exit 0
 fi
 
-if grep -q "dbio.py" "${LAUNCHER}"; then
+if grep -q "managed-by: dbio-install" "${LAUNCHER}"; then
   rm -f "${LAUNCHER}"
   echo "Dihapus: ${LAUNCHER}"
 else
