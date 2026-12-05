@@ -6,6 +6,8 @@ dan [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-05
+
 ### Added
 
 - Log eksekusi di `~/.local/state/dbio/`: ringkasan harian dan JSON per run.
