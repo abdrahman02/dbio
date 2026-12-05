@@ -1,0 +1,62 @@
+# Changelog
+
+Semua perubahan penting pada proyek ini dicatat di sini.
+Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+dan [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [2.3.0] - 2026-12-05
+
+### Added
+
+- `--staging-schema NAMA` untuk memakai schema staging yang sudah disiapkan
+  admin, sehingga import bisa berjalan tanpa izin `CREATE/DROP DATABASE`.
+  Tabel sementara `tmp_<tabel>_<pid>` dibuat lalu dihapus otomatis.
+- Preflight izin sebelum staging: membaca `SHOW GRANTS` dan memeriksa izin
+  schema staging serta tabel target, dengan saran perintah `GRANT` yang tepat.
+- Preflight izin sebelum restore (`SELECT`, `INSERT`, `DELETE`).
+- Opsi `--no-preflight` untuk melewati pemeriksaan izin.
+- Field profil `staging_schema` dan `preflight`.
+
+### Fixed
+
+- Restore tetap atomik: statement `ALTER TABLE ... KEYS` dan `LOCK TABLES`
+  dari file dump dibuang karena DDL memicu implicit commit.
+- Dump backup baru memakai `--skip-disable-keys` agar tidak menulis DDL
+  tersebut.
+
+## [2.2.0] - 2026-12-05
+
+### Added
+
+- Profil koneksi (`~/.config/dbio/profiles/`), tanpa kredensial di kode.
+- Backend koneksi `docker` dan `mysql-cli`.
+- Guard versi berbasis pola/kolom yang ditentukan profil.
+- Normalisasi yang dapat diatur per profil (`date_empty`,
+  `timedelta_to_time`, `empty_unique_varchar`).
+- Contoh generik dan unit test.
+
+### Changed
+
+- Password dikirim lewat environment (`MYSQL_PWD`), bukan argumen proses.
+- Repo dipisahkan dari konfigurasi privat pengguna.
+
+## [2.1.0] - 2026-12-05
+
+### Added
+
+- Pratinjau rencana + konfirmasi sebelum eksekusi.
+- Backup opsional dan restore dengan pratinjau.
+- Filter `--where` (`AND`/`OR`/`IN`/`LIKE`/`IS NULL`); `--filter` sebagai alias.
+- Cek relasi manual (`--ref`) dan mode `fail`/`warn`.
+- Fast path `LOAD DATA` untuk staging.
+- Config job (`--config`) dan chunking `INSERT`.
+
+## [2.0.0] - 2026-12-05
+
+### Added
+
+- Staging, verifikasi per kolom, transaksi atomic/per-tabel.
+- Deteksi duplikat pada semua unique index.
+- Backup/restore berbasis manifest.
