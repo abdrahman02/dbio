@@ -29,5 +29,8 @@
     "fast": "auto",
     "fast_threshold": 5000
   },
-  "preflight": true
+  "preflight": true,
+  "log_dir": "~/.local/state/dbio",
+  "log_retention_days": 30,
+  "log_enabled": true
 }
