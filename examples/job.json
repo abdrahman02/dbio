@@ -1,0 +1,11 @@
+{
+  "schema": "dbio_demo",
+  "atomic": true,
+  "files": [
+    { "path": "customers.csv", "table": "customers" },
+    { "path": "orders.csv", "table": "orders", "where": "status='NEW'" }
+  ],
+  "refs": [
+    { "child": "orders.customer_id", "parent": "customers.customer_id", "mode": "fail" }
+  ]
+}

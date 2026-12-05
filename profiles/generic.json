@@ -1,0 +1,23 @@
+{
+  "connection": {
+    "backend": "mysql-cli",
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "dbio"
+  },
+  "schema": "dbio_demo",
+  "normalize": {
+    "date_empty": "null",
+    "timedelta_to_time": false,
+    "empty_unique_varchar": "keep"
+  },
+  "version": {},
+  "defaults": {
+    "atomic": true,
+    "backup": "ask",
+    "retention_days": 60,
+    "guard_version": false,
+    "on_duplicate": "fail",
+    "confirm": true
+  }
+}

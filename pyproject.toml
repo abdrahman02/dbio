@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dbio-tool"
+version = "2.2"
+description = "Import CSV ke MariaDB dengan aman: validasi, staging, guard versi, backup/restore."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "M. Abdul Rahman" }]
+dependencies = []
+
+[project.scripts]
+dbio = "dbio:main"
+
+[tool.setuptools]
+py-modules = ["dbio"]

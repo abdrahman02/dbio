@@ -1,0 +1,31 @@
+{
+  "connection": {
+    "backend": "mysql-cli",
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "ganti_user",
+    "password": "GANTI_ATAU_PAKAI_ENV_DB_PASSWORD"
+  },
+  "schema": "ganti_schema",
+  "normalize": {
+    "date_empty": "null",
+    "timedelta_to_time": false,
+    "empty_unique_varchar": "keep"
+  },
+  "version": {
+    "column": null,
+    "pattern": null
+  },
+  "defaults": {
+    "atomic": true,
+    "backup": "ask",
+    "backup_dir": "~/backups/db",
+    "retention_days": 60,
+    "guard_version": false,
+    "on_duplicate": "fail",
+    "chunk": 0,
+    "confirm": true,
+    "fast": "auto",
+    "fast_threshold": 5000
+  }
+}

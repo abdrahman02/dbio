@@ -1,0 +1,4 @@
+"customer_id","name","email","created_on"
+"1","Alice","alice@example.com","2026-01-05"
+"2","Bob","","2026-01-06"
+"3","Carol","carol@example.com",""

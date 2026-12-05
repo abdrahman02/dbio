@@ -1,0 +1,283 @@
+# dbio — Import CSV ke MariaDB/MySQL (v2.2)
+
+Tool CLI untuk mengimport CSV dengan aman:
+
+```
+validasi → cek duplikat → staging → verifikasi → guard versi → cek relasi
+        → PRATINJAU → konfirmasi/backup → transaksi → verifikasi
+```
+
+Tidak ada data yang masuk ke tabel asli sebelum pratinjau dan konfirmasi.
+
+---
+
+## 1. Prasyarat
+
+| Kebutuhan | Keterangan |
+|---|---|
+| Python | 3.10+ |
+| Database | MariaDB/MySQL yang bisa diakses |
+| Salah satu backend | `docker` (client `mysql` di container) **atau** `mysql-cli` (client `mysql` di host) |
+| CSV | header harus sama nama **dan urutan** dengan kolom tabel |
+
+Tanpa dependency Python eksternal.
+
+---
+
+## 2. Instalasi
+
+```bash
+bash install.sh          # membuat launcher ~/.local/bin/dbio
+bash uninstall.sh        # menghapus launcher saja
+```
+
+Tanpa pip/pipx. `pyproject.toml` disediakan bila nanti ingin dipasang lewat pip
+(`pipx install -e .`), tapi tidak wajib.
+
+---
+
+## 3. Profil & koneksi
+
+Kredensial **tidak pernah** ditanam di kode. Semua lewat profil.
+
+- Config aplikasi: `~/.config/dbio/config.json`
+- Profil: `~/.config/dbio/profiles/<nama>.json`
+- Bisa juga dari repo: `profiles/<nama>.json`
+
+```json
+// ~/.config/dbio/config.json
+{
+  "default_profile": "lokal",
+  "profiles_dir": "profiles"
+}
+```
+
+```json
+// ~/.config/dbio/profiles/lokal.json  (chmod 600)
+{
+  "connection": {
+    "backend": "mysql-cli",
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "dbio",
+    "password": "RAHASIA"
+  },
+  "schema": "dbio_demo",
+  "normalize": {
+    "date_empty": "null",
+    "timedelta_to_time": false,
+    "empty_unique_varchar": "keep"
+  },
+  "version": { "column": null, "pattern": null },
+  "defaults": {
+    "atomic": true,
+    "backup": "ask",
+    "retention_days": 60,
+    "guard_version": false,
+    "on_duplicate": "fail",
+    "confirm": true
+  }
+}
+```
+
+### Backend
+
+| Backend | Cara konek | Butuh |
+|---|---|---|
+| `docker` | `docker exec <container> mysql` | Docker + container |
+| `mysql-cli` | `mysql -h host -P port` | client `mysql` di host |
+
+Password dikirim lewat environment (`MYSQL_PWD`), tidak lewat argumen proses.
+
+### Override lewat CLI / env
+
+```bash
+dbio check --profile lokal --map a.csv=tabel
+dbio check --backend mysql-cli --host 127.0.0.1 --user dbio --schema dbio_demo ...
+```
+
+Env: `DBIO_PROFILE`, `DBIO_CONFIG`, `DB_BACKEND`, `DB_HOST`, `DB_PORT`,
+`DB_USER`, `DB_PASSWORD`, `DB_CONTAINER`, `DB_SCHEMA`.
+
+Prioritas: **CLI > env > profil > default kode**.
+
+---
+
+## 4. Perintah
+
+```bash
+dbio --version
+dbio --help
+dbio import --help
+
+dbio check  --map file.csv=tabel            # read-only
+dbio import --map file.csv=tabel            # pratinjau
+dbio import --map file.csv=tabel --apply    # eksekusi (minta konfirmasi)
+dbio import --map file.csv=tabel --apply --yes
+dbio restore ~/backups/db/backup_*.sql --plan-only
+```
+
+---
+
+## 5. Opsi
+
+### Input
+
+| Opsi | Keterangan |
+|---|---|
+| `--map FILE=TABEL` | Boleh diulang; beberapa file boleh ke tabel yang sama |
+| `--config FILE.json` | Job config (files/refs/where) |
+| `--where FILE:EKSPRESI` | Filter baris |
+| `--filter FILE:EKSPRESI` | Alias lama `--where` |
+
+### Perilaku
+
+| Opsi | Default | Keterangan |
+|---|---|---|
+| `--apply` | mati | Tanpa ini hanya pratinjau |
+| `--plan-only` | mati | Pratinjau lalu keluar |
+| `--yes` | mati | Lewati konfirmasi (wajib non-interaktif) |
+| `--no-confirm` | mati | Setara `--yes` |
+| `--atomic` / `--per-table` | atomic | Satu transaksi semua tabel / per tabel |
+| `--on-duplicate fail\|skip` | `fail` | Duplikat dalam batch |
+| `--chunk N` | `0` | Baris per `INSERT` |
+| `--fast` / `--no-fast` | auto | Paksa `LOAD DATA` / `INSERT` |
+| `--fast-threshold N` | `5000` | Ambang baris untuk `LOAD DATA` |
+| `--guard-version` / `--no-guard-version` | profil | Guard versi |
+| `--force-versi` | mati | Lanjut walau versi CSV lebih rendah |
+| `--version-column KOLOM` | – | Kolom versi eksplisit |
+| `--ref ANAK.KOLOM=INDUK.KOLOM` | – | Cek relasi manual |
+| `--ref-mode fail\|warn` | `fail` | Perilaku relasi yatim |
+| `--backup` / `--no-backup` | profil | Backup baris yang ditimpa |
+| `--backup-dir DIR` | `~/backups/db` | Lokasi backup |
+| `--retention-days N` | `60` | Retensi backup |
+
+### Koneksi
+
+`--profile`, `--backend`, `--host`, `--port`, `--container`, `--user`,
+`--password`, `--schema`.
+
+---
+
+## 6. Filter `where`
+
+```bash
+--where "orders.csv:status='NEW'"
+--where "orders.csv:status IN ('NEW','PAID') AND total >= 100"
+--where "customers.csv:email IS NULL OR email LIKE '%@example.com'"
+```
+
+Operator: `= != <> > >= < <= IN LIKE IS NULL`, dengan `AND`/`OR`/`NOT`.
+
+---
+
+## 7. Normalisasi
+
+Default generik (aman untuk data apa pun):
+
+| Kondisi | Perlakuan |
+|---|---|
+| tanggal kosong | `NULL` |
+| tanggal tidak valid | `NULL` + peringatan |
+| jam `"0 days HH:MM:SS"` | **ditolak** dengan pesan; aktifkan `timedelta_to_time` di profil bila ingin dikonversi |
+| angka kosong | `NULL` |
+| varchar kosong | `''` |
+| varchar kosong pada unique index | dipertahankan + peringatan; profil dapat memilih `null` |
+| baris seluruhnya kosong | dilewati |
+| BOM/CRLF | dinormalisasi |
+
+Profil dapat mengubah tiga aturan: `date_empty`, `timedelta_to_time`,
+`empty_unique_varchar`.
+
+---
+
+## 8. Guard versi
+
+Tanpa kolom versi, guard tidak berjalan. Aktifkan dengan:
+
+- profil: `"version": { "pattern": "{table}versi" }` atau `"column": "row_version"`
+- CLI: `--version-column row_version`
+
+Baris UPDATE dengan versi CSV < DB → diblokir, kecuali `--force-versi`.
+
+---
+
+## 9. Duplikat, relasi, staging
+
+- **Duplikat batch**: dicek terhadap semua unique index; default gagal, `--on-duplicate=skip` melewati.
+- **Relasi**: hanya yang dideklarasikan (`--ref`), mode `fail`/`warn`.
+- **Staging**: schema sementara `tmp_imp`, diisi lewat `INSERT` atau `LOAD DATA`
+  (otomatis ≥ 5000 baris), diverifikasi per kolom, lalu dihapus.
+  Butuh izin `CREATE`/`DROP` database pada server.
+
+---
+
+## 10. Backup & restore
+
+Backup opsional (ditawarkan bila ada baris yang akan ditimpa). Berisi `.sql` +
+`.json` (manifest). Restore menampilkan pratinjau (menimpa/baru, peringatan versi
+turun) sebelum eksekusi, dan berjalan dalam satu transaksi.
+
+```bash
+dbio restore ~/backups/db/backup_20261205_145315.sql --plan-only
+dbio restore ~/backups/db/backup_20261205_145315.sql --yes
+```
+
+---
+
+## 11. Job config
+
+```json
+{
+  "schema": "dbio_demo",
+  "atomic": true,
+  "files": [
+    { "path": "customers.csv", "table": "customers" },
+    { "path": "orders.csv", "table": "orders", "where": "status='NEW'" }
+  ],
+  "refs": [
+    { "child": "orders.customer_id", "parent": "customers.customer_id", "mode": "fail" }
+  ]
+}
+```
+
+```bash
+dbio import --config examples/job.json --profile lokal --apply
+```
+
+Path relatif dihitung dari folder file config.
+
+---
+
+## 12. Exit code
+
+| Kode | Arti |
+|---|---|
+| 0 | Sukses / pratinjau selesai |
+| 1 | Dibatalkan, ada temuan, atau SQL error |
+| 2 | Argumen salah |
+
+---
+
+## 13. Unit test
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+---
+
+## 14. Batasan & rencana
+
+- Hanya PK tunggal.
+- Staging masih membuat database sementara (`tmp_imp`); opsi `--staging-schema`
+  dan preflight izin sedang direncanakan.
+- Belum ada log audit eksekusi.
+- Kode masih satu modul; modularisasi direncanakan.
+- `LOAD DATA` butuh `local_infile=ON`.
+
+---
+
+## 15. Lisensi
+
+Belum ditentukan.
