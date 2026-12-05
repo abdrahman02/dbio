@@ -6,6 +6,13 @@ dan [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-12-05
+
+### Changed
+
+- README: perintah instalasi default tidak lagi menyebut versi; pemasangan
+  versi tertentu dipisah ke bagian opsional.
+
 ## [2.6.1] - 2026-12-05
 
 ### Changed
