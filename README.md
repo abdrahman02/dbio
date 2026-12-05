@@ -34,11 +34,10 @@ Tanpa pip/pipx. Ada dua cara memasang:
 mkdir -p ~/Downloads && cd ~/Downloads
 curl -fsSLO https://raw.githubusercontent.com/abdrahman02/dbio/main/install.sh
 less install.sh          # periksa isi script sebelum dijalankan
-bash install.sh --version 2.6.1 --with-config
+bash install.sh --with-config
 ```
 
-- Ganti `--version 2.6.1` dengan versi lain, atau hilangkan untuk memakai
-  rilis terbaru.
+- Tanpa `--version`, installer otomatis memakai **rilis terbaru**.
 - `--with-config` menjalankan wizard profil awal; gunakan `--no-config` bila
   ingin membuat profil belakangan.
 - Butuh `python3` 3.10+, `curl`, dan `tar`.
@@ -56,10 +55,21 @@ Installer mendukung dua mode:
 - **Sumber**: launcher menunjuk langsung ke folder repo.
 - **Rilis**: tarball diunduh ke `~/.local/share/dbio/<versi>`.
 
+### Memasang versi tertentu (opsional)
+
+Hanya diperlukan untuk pinning atau rollback:
+
+```bash
+bash install.sh --version 2.4.0
+```
+
+Untuk pemakaian normal, cukup `bash install.sh` atau `bash install.sh --update`
+agar selalu memakai rilis terbaru.
+
 ```bash
 bash install.sh                    # sumber (jika ada) atau rilis terbaru
 bash install.sh --update           # unduh rilis terbaru
-bash install.sh --version 2.6.1    # pasang versi tertentu
+bash install.sh --version X.Y.Z    # pasang versi tertentu (opsional)
 bash install.sh --check            # status instalasi & konflik
 bash install.sh --list             # versi terpasang
 bash install.sh --use 2.4.0        # pindah versi aktif
@@ -76,7 +86,7 @@ config yang sudah ada; profil dengan nama sama perlu `--force`.
 Wizard konfigurasi juga bisa non-interaktif:
 
 ```bash
-bash install.sh --version 2.6.1 --with-config --force \
+bash install.sh --with-config --force \
   --profile-name lokal --backend mysql-cli \
   --host 127.0.0.1 --port 3306 --schema dbio_demo \
   --user dbio --password RAHASIA --set-default yes
@@ -423,10 +433,65 @@ Matikan dengan `--no-log` atau `"log_enabled": false` di profil.
 
 ## 12. Job config
 
+Untuk import beberapa file tanpa menulis `--map` berulang.
+
+### Contoh
+
+Struktur folder:
+
+```
+~/kerja/2026-11/
+├── import.json
+└── csv/
+    ├── customers.csv
+    ├── orders.csv
+    └── products.csv
+```
+
+`import.json`:
+
 ```json
 {
   "schema": "dbio_demo",
   "atomic": true,
+  "files": [
+    { "path": "csv/customers.csv", "table": "customers" },
+    { "path": "csv/orders.csv", "table": "orders" },
+    { "path": "csv/products.csv", "table": "products" }
+  ]
+}
+```
+
+Jalankan dari folder mana pun:
+
+```bash
+dbio check  --config ~/kerja/2026-11/import.json
+dbio import --config ~/kerja/2026-11/import.json --apply
+```
+
+### Path relatif dihitung dari folder config
+
+`files[].path` yang relatif mengikuti **folder file config**, bukan current
+working directory. Contoh: perintah di atas dijalankan dari `/tmp`, tetapi
+`csv/customers.csv` tetap dibaca dari `~/kerja/2026-11/csv/customers.csv`.
+
+Path absolut dan `~` juga didukung:
+
+```json
+{ "path": "/data/2026-11/customers.csv", "table": "customers" }
+{ "path": "~/Downloads/customers.csv", "table": "customers" }
+```
+
+Aturan ini hanya berlaku untuk `files[].path`; `backup_dir` dan `log_dir`
+memakai aturannya sendiri.
+
+### Filter, relasi, dan opsi lain
+
+```json
+{
+  "schema": "dbio_demo",
+  "atomic": true,
+  "backup": "ask",
   "files": [
     { "path": "customers.csv", "table": "customers" },
     { "path": "orders.csv", "table": "orders", "where": "status='NEW'" }
@@ -437,11 +502,8 @@ Matikan dengan `--no-log` atau `"log_enabled": false` di profil.
 }
 ```
 
-```bash
-dbio import --config examples/job.json --profile lokal --apply
-```
-
-Path relatif dihitung dari folder file config.
+Nilai dari CLI tetap menimpa config (mis. `--schema`, `--per-table`,
+`--no-backup`, `--where` tambahan).
 
 ---
 
