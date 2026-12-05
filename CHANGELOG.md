@@ -6,6 +6,14 @@ dan [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.3] - 2026-12-05
+
+### Changed
+
+- README: batasan dan rencana diperbarui. Installer wizard tidak lagi
+  dicantumkan sebagai belum tersedia; ditambahkan batasan preflight, restore,
+  relasi, dan distribusi.
+
 ## [2.6.2] - 2026-12-05
 
 ### Changed
