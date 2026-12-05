@@ -14,6 +14,9 @@
   - `type`: feat, fix, chore, refactor, docs, style, test
   - Bahasa Inggris, imperative, subjek maksimal 50 karakter, tanpa titik di akhir.
 - Jalankan `~/.config/dbio/check-public.sh` sebelum mengusulkan commit.
+- **Selalu siapkan file rilis** pada setiap penyerahan perubahan: naikkan versi di
+  `dbio.py` dan `pyproject.toml`, serta perbarui `CHANGELOG.md`. Pemilik repo
+  hanya perlu review dan melakukan commit.
 - Jangan pernah meng-commit kredensial, config lokal, log, atau backup.
 
 ## Lingkup repo
