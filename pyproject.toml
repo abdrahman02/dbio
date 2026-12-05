@@ -4,11 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dbio-tool"
-version = "2.5.0"
+version = "2.6.0"
 description = "Import CSV ke MariaDB dengan aman: validasi, staging, guard versi, backup/restore."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "M. Abdul Rahman" }]
+license = { text = "MIT" }
 dependencies = []
 
 [project.scripts]

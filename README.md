@@ -26,15 +26,62 @@ Tanpa dependency Python eksternal.
 
 ## 2. Instalasi
 
+Tanpa pip/pipx. Installer mendukung dua mode:
+
+- **Sumber** (repo di-clone): launcher menunjuk langsung ke folder repo.
+- **Rilis**: tarball diunduh dari GitHub ke `~/.local/share/dbio/<versi>`.
+
 ```bash
-bash install.sh          # membuat launcher ~/.local/bin/dbio
-bash uninstall.sh        # menghapus launcher saja
+bash install.sh                    # sumber (jika ada) atau rilis terbaru
+bash install.sh --update           # unduh rilis terbaru
+bash install.sh --version 2.5.0    # pasang versi tertentu
+bash install.sh --check            # status instalasi & konflik
+bash install.sh --list             # versi terpasang
+bash install.sh --use 2.4.0        # pindah versi aktif
+bash install.sh --with-config      # wizard konfigurasi awal
+bash install.sh --add-profile      # tambah profil baru (tanpa instalasi ulang)
+bash install.sh --list-profiles    # daftar profil & default
+bash install.sh --no-config        # tanpa wizard (default)
 ```
 
-Tanpa pip/pipx. `pyproject.toml` disediakan bila nanti ingin dipasang lewat pip
-(`pipx install -e .`), tapi tidak wajib.
+Profil **tidak terikat versi**. Versi terbaru cukup dipasang sekali; untuk
+menambah profil baru gunakan `--add-profile`. `--with-config` tidak menimpa
+config yang sudah ada; profil dengan nama sama perlu `--force`.
 
-Launcher memakai `python -m dbio`. Saat menjalankan dari sumber:
+Wizard konfigurasi juga bisa non-interaktif:
+
+```bash
+bash install.sh --version 2.5.0 --with-config --force \
+  --profile-name lokal --backend mysql-cli \
+  --host 127.0.0.1 --port 3306 --schema dbio_demo \
+  --user dbio --password RAHASIA --set-default yes
+```
+
+Hasilnya:
+
+```
+~/.local/bin/dbio                     # launcher
+~/.local/share/dbio/<versi>/          # kode (mode rilis)
+~/.local/share/dbio/current -> <versi>
+~/.config/dbio/config.json            # chmod 600
+~/.config/dbio/profiles/<nama>.json   # chmod 600
+```
+
+Uninstall:
+
+```bash
+bash uninstall.sh                    # launcher saja
+bash uninstall.sh --list             # daftar versi terpasang
+bash uninstall.sh --version 2.4.0    # hapus satu versi
+bash uninstall.sh --all --yes        # launcher + semua versi
+bash uninstall.sh --purge --yes      # semuanya, termasuk config
+```
+
+Jika versi yang dihapus sedang aktif, `current` otomatis dipindah ke versi
+tersisa terbaru. Jika tidak ada versi tersisa, launcher ikut dihapus.
+
+Launcher memakai `python -m dbio` untuk paket 2.5+, dan otomatis memakai
+`dbio.py` untuk versi lama. Saat menjalankan dari sumber:
 
 ```bash
 python3 -m dbio --version
@@ -375,4 +422,4 @@ Saat ini 25 tes (termasuk parser izin dan normalisasi).
 
 ## 16. Lisensi
 
-Belum ditentukan.
+[MIT License](LICENSE) © 2026 M. Abdul Rahman.
