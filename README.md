@@ -529,11 +529,32 @@ Saat ini 25 tes (termasuk parser izin dan normalisasi).
 
 ## 15. Batasan & rencana
 
-- Hanya PK tunggal.
-- `LOAD DATA` butuh `local_infile=ON`.
-- Satu `--config` per pemanggilan.
-- Installer wizard (`--update`, `--check`) belum tersedia.
-- `dbio.py` di root hanya shim; kode utama ada di paket `dbio/`.
+### Batasan saat ini
+
+- Hanya primary key **satu kolom** (bukan composite seperti
+  `PRIMARY KEY (order_id, product_id)`). Composite **unique index** tetap
+  didukung untuk deteksi duplikat.
+- Staging membutuhkan izin `CREATE`/`DROP` pada schema staging; gunakan
+  `--staging-schema` bila izin terbatas.
+- Preflight izin bergantung pada `SHOW GRANTS`; jika hak berasal dari role yang
+  tidak terekspos, gunakan `--no-preflight`.
+- `LOAD DATA` membutuhkan `local_infile=ON` di server.
+- Satu `--config` per pemanggilan; beberapa config tidak bisa digabung.
+- Cek relasi bersifat manual dan satu tingkat (`--ref`); belum multi-hop atau
+  preset relasi.
+- Restore hanya untuk file backup yang dibuat `dbio` (butuh manifest `.json`).
+- Installer mengunduh source tarball dari repo publik; repo privat memerlukan
+  clone dan `git`.
+- Belum tersedia paket PyPI/pipx maupun installer Windows (`install.ps1`).
+- `dbio.py` di root hanya shim kompatibilitas; kode utama ada di paket `dbio/`.
+
+### Rencana
+
+- CI (unit test + guard) pada setiap PR.
+- Publikasi PyPI/pipx.
+- Installer Windows.
+- Validasi relasi bertingkat dan preset relasi di profil.
+- Verifikasi checksum opsional untuk unduhan rilis.
 
 ---
 
