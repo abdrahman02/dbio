@@ -6,6 +6,13 @@ dan [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-05
+
+### Changed
+
+- README: langkah instalasi tanpa clone (`curl` installer) dan panduan
+  menambah profil baru tanpa memasang ulang.
+
 ## [2.6.0] - 2026-12-05
 
 ### Added

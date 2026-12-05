@@ -1,4 +1,4 @@
-# dbio — Import CSV ke MariaDB/MySQL (v2.2)
+# dbio — Import CSV ke MariaDB/MySQL
 
 Tool CLI untuk mengimport CSV dengan aman:
 
@@ -26,15 +26,40 @@ Tanpa dependency Python eksternal.
 
 ## 2. Instalasi
 
-Tanpa pip/pipx. Installer mendukung dua mode:
+Tanpa pip/pipx. Ada dua cara memasang:
 
-- **Sumber** (repo di-clone): launcher menunjuk langsung ke folder repo.
-- **Rilis**: tarball diunduh dari GitHub ke `~/.local/share/dbio/<versi>`.
+### Opsi A — tanpa clone (hanya unduh installer)
+
+```bash
+mkdir -p ~/Downloads && cd ~/Downloads
+curl -fsSLO https://raw.githubusercontent.com/abdrahman02/dbio/main/install.sh
+less install.sh          # periksa isi script sebelum dijalankan
+bash install.sh --version 2.6.1 --with-config
+```
+
+- Ganti `--version 2.6.1` dengan versi lain, atau hilangkan untuk memakai
+  rilis terbaru.
+- `--with-config` menjalankan wizard profil awal; gunakan `--no-config` bila
+  ingin membuat profil belakangan.
+- Butuh `python3` 3.10+, `curl`, dan `tar`.
+
+### Opsi B — dari repo (clone)
+
+```bash
+git clone https://github.com/abdrahman02/dbio.git
+cd dbio
+bash install.sh --with-config
+```
+
+Installer mendukung dua mode:
+
+- **Sumber**: launcher menunjuk langsung ke folder repo.
+- **Rilis**: tarball diunduh ke `~/.local/share/dbio/<versi>`.
 
 ```bash
 bash install.sh                    # sumber (jika ada) atau rilis terbaru
 bash install.sh --update           # unduh rilis terbaru
-bash install.sh --version 2.5.0    # pasang versi tertentu
+bash install.sh --version 2.6.1    # pasang versi tertentu
 bash install.sh --check            # status instalasi & konflik
 bash install.sh --list             # versi terpasang
 bash install.sh --use 2.4.0        # pindah versi aktif
@@ -51,7 +76,7 @@ config yang sudah ada; profil dengan nama sama perlu `--force`.
 Wizard konfigurasi juga bisa non-interaktif:
 
 ```bash
-bash install.sh --version 2.5.0 --with-config --force \
+bash install.sh --version 2.6.1 --with-config --force \
   --profile-name lokal --backend mysql-cli \
   --host 127.0.0.1 --port 3306 --schema dbio_demo \
   --user dbio --password RAHASIA --set-default yes
@@ -66,6 +91,36 @@ Hasilnya:
 ~/.config/dbio/config.json            # chmod 600
 ~/.config/dbio/profiles/<nama>.json   # chmod 600
 ```
+
+### Menambah profil baru
+
+Profil **tidak terikat versi**; tidak perlu memasang ulang dbio.
+
+```bash
+# interaktif
+bash install.sh --add-profile
+
+# non-interaktif
+bash install.sh --add-profile \
+  --profile-name kantor2 \
+  --backend mysql-cli \
+  --host 127.0.0.1 --port 3306 \
+  --schema dbio_kantor --user dbio --password RAHASIA \
+  --set-default no
+
+# lihat daftar profil
+bash install.sh --list-profiles
+```
+
+Ketentuan:
+
+- `--with-config` tidak menimpa config yang sudah ada.
+- Profil dengan nama yang sudah dipakai perlu `--force` untuk ditimpa.
+- Default hanya berubah jika `--set-default yes` (atau dijawab `y` saat
+  interaktif).
+- Profil juga bisa dibuat manual di `~/.config/dbio/profiles/<nama>.json`;
+  contoh struktur lengkap ada di [`profiles/example.json`](profiles/example.json).
+- Jika memakai backend `docker`, ganti `--host/--port` dengan `--container NAMA`.
 
 Uninstall:
 
