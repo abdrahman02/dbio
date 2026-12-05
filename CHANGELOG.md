@@ -6,6 +6,25 @@ dan [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-05
+
+### Added
+
+- Installer mode rilis: unduh tarball GitHub ke `~/.local/share/dbio/<versi>`
+  dengan symlink `current`.
+- Opsi `install.sh`: `--check`, `--list`, `--use`, `--update`, `--version`.
+- Wizard konfigurasi interaktif dan non-interaktif (config + profil, chmod 600).
+- Opsi `uninstall.sh`: `--version`, `--list`, `--all`, `--purge`, `--yes`.
+- Opsi `install.sh`: `--add-profile`, `--list-profiles`.
+
+### Changed
+
+- `--with-config` tidak menimpa config yang sudah ada.
+- Menambah profil dengan nama yang sudah dipakai butuh `--force`.
+- Menghapus versi aktif memindahkan `current` ke versi tersisa terbaru.
+- Launcher mendukung paket (2.5+) dan versi lama (`dbio.py`).
+- Launcher menandai kepemilikan (`managed-by: dbio-install`) agar aman saat uninstall.
+
 ## [2.5.0] - 2026-12-05
 
 ### Changed
