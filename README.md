@@ -63,6 +63,7 @@ Kredensial **tidak pernah** ditanam di kode. Semua lewat profil.
     "password": "RAHASIA"
   },
   "schema": "dbio_demo",
+  "staging_schema": null,
   "normalize": {
     "date_empty": "null",
     "timedelta_to_time": false,
@@ -75,7 +76,8 @@ Kredensial **tidak pernah** ditanam di kode. Semua lewat profil.
     "retention_days": 60,
     "guard_version": false,
     "on_duplicate": "fail",
-    "confirm": true
+    "confirm": true,
+    "preflight": true
   }
 }
 ```
@@ -148,6 +150,8 @@ dbio restore ~/backups/db/backup_*.sql --plan-only
 | `--version-column KOLOM` | – | Kolom versi eksplisit |
 | `--ref ANAK.KOLOM=INDUK.KOLOM` | – | Cek relasi manual |
 | `--ref-mode fail\|warn` | `fail` | Perilaku relasi yatim |
+| `--staging-schema NAMA` | – | Pakai schema staging yang sudah ada (tanpa `CREATE/DROP DATABASE`) |
+| `--no-preflight` | mati | Lewati pemeriksaan izin sebelum staging/restore |
 | `--backup` / `--no-backup` | profil | Backup baris yang ditimpa |
 | `--backup-dir DIR` | `~/backups/db` | Lokasi backup |
 | `--retention-days N` | `60` | Retensi backup |
@@ -202,13 +206,42 @@ Baris UPDATE dengan versi CSV < DB → diblokir, kecuali `--force-versi`.
 
 ---
 
-## 9. Duplikat, relasi, staging
+## 9. Duplikat, relasi, staging, izin
 
 - **Duplikat batch**: dicek terhadap semua unique index; default gagal, `--on-duplicate=skip` melewati.
 - **Relasi**: hanya yang dideklarasikan (`--ref`), mode `fail`/`warn`.
-- **Staging**: schema sementara `tmp_imp`, diisi lewat `INSERT` atau `LOAD DATA`
-  (otomatis ≥ 5000 baris), diverifikasi per kolom, lalu dihapus.
-  Butuh izin `CREATE`/`DROP` database pada server.
+
+### Staging
+
+| Mode | Perilaku | Butuh |
+|---|---|---|
+| default | buat database `tmp_imp`, isi, verifikasi, lalu hapus | `CREATE`, `DROP` pada `tmp_imp` |
+| `--staging-schema NAMA` | pakai schema yang sudah disiapkan admin; tool membuat tabel `tmp_<tabel>_<pid>` lalu menghapusnya | `CREATE`, `DROP`, DML pada schema itu |
+
+Data staging diisi lewat `INSERT` atau `LOAD DATA` (otomatis ≥ 5000 baris), lalu
+diverifikasi per kolom sebelum menyentuh tabel asli.
+
+### Preflight izin
+
+Sebelum staging, tool membaca `SHOW GRANTS` dan memeriksa:
+
+| Objek | Izin |
+|---|---|
+| schema staging | `CREATE`, `DROP`, `INSERT`, `SELECT`, `UPDATE`, `DELETE` |
+| tabel target | `SELECT`; `INSERT`/`UPDATE` sesuai rencana |
+| restore | `SELECT`, `INSERT`, `DELETE` |
+
+Jika kurang, proses berhenti dengan perintah `GRANT` yang tepat:
+
+```
+GAGAL: izin database kurang untuk menjalankan import.
+  staging `dbio_staging`: butuh CREATE, DROP, ...
+    GRANT CREATE, DROP, ... ON `dbio_staging`.* TO 'app'@'host';
+Alternatif: minta admin menyiapkan schema staging, lalu pakai --staging-schema.
+```
+
+`--no-preflight` melewati pemeriksaan ini (mis. bila `SHOW GRANTS` tidak
+merepresentasikan hak sebenarnya karena role).
 
 ---
 
@@ -265,13 +298,13 @@ Path relatif dihitung dari folder file config.
 python3 -m unittest discover -s tests -v
 ```
 
+Saat ini 22 tes (termasuk parser izin dan normalisasi).
+
 ---
 
 ## 14. Batasan & rencana
 
 - Hanya PK tunggal.
-- Staging masih membuat database sementara (`tmp_imp`); opsi `--staging-schema`
-  dan preflight izin sedang direncanakan.
 - Belum ada log audit eksekusi.
 - Kode masih satu modul; modularisasi direncanakan.
 - `LOAD DATA` butuh `local_infile=ON`.
