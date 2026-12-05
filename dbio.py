@@ -547,6 +547,9 @@ class Settings:
     fast_threshold: int = FAST_THRESHOLD
     staging_schema: str | None = None
     preflight: bool = True
+    log_enabled: bool = True
+    log_dir: Path = Path("~/.local/state/dbio")
+    log_retention_days: int = 30
 
 
 @dataclass
@@ -574,7 +577,8 @@ class RefResult:
 # --------------------------------------------------------------------------- #
 CONFIG_FIELDS = {"schema", "atomic", "backup", "backup_dir", "retention_days",
                  "guard_version", "on_duplicate", "chunk", "confirm", "files", "refs",
-                 "fast", "fast_threshold", "staging_schema", "preflight"}
+                 "fast", "fast_threshold", "staging_schema", "preflight",
+                 "log_enabled", "log_dir", "log_retention_days"}
 
 
 def load_config(path: Path) -> dict:
@@ -1149,6 +1153,8 @@ def cmd_restore(args) -> int:
         raise DbioError(f"file backup tidak ditemukan: {sql_path}")
 
     manifest, _existing, lines = restore_plan(sql_path)
+    AUDIT["restore"] = {"file": sql_path.name,
+                        "tables": [entry["table"] for entry in manifest["tables"]]}
     print(f"\nRESTORE: {sql_path.name}  (dibuat {manifest.get('created')})")
     print("Rencana perubahan")
     for line in lines:
@@ -1189,6 +1195,122 @@ def cmd_restore(args) -> int:
         raise DbioError(f"restore gagal (transaksi dibatalkan): {result.stderr.strip()}")
     print(f"\nRestore selesai dari {sql_path.name}")
     return 0
+
+
+# --------------------------------------------------------------------------- #
+# audit log
+# --------------------------------------------------------------------------- #
+AUDIT: dict = {}
+AUDIT_STARTED: datetime | None = None
+
+
+def sanitize_argv(argv: list[str]) -> list[str]:
+    """Samarkan nilai password pada argumen sebelum ditulis ke log."""
+    hasil: list[str] = []
+    mask = False
+    for item in argv:
+        if mask:
+            hasil.append("***")
+            mask = False
+            continue
+        if item == "--password":
+            hasil.append(item)
+            mask = True
+            continue
+        if item.startswith("--password="):
+            hasil.append("--password=***")
+            continue
+        hasil.append(item)
+    return hasil
+
+
+def audit_start(args, settings: Settings, profile: dict | None) -> None:
+    global AUDIT_STARTED
+    AUDIT.clear()
+    AUDIT_STARTED = datetime.now()
+    AUDIT.update({
+        "version": VERSION,
+        "started": AUDIT_STARTED.isoformat(timespec="seconds"),
+        "command": args.command,
+        "argv": sanitize_argv(sys.argv[1:]),
+        "profile": (profile or {}).get("_name"),
+        "connection": {
+            "backend": CFG["backend"],
+            "container": CFG["container"],
+            "host": CFG["host"],
+            "port": CFG["port"],
+            "schema": CFG["schema"],
+            "user": CFG["user"],
+        },
+        "files": [],
+        "tables": {},
+        "backup": None,
+        "restore": None,
+        "error": None,
+    })
+
+
+def audit_file(name: str, table: str, rows: int, filtered: int, blank: int) -> None:
+    AUDIT.setdefault("files", []).append({
+        "file": name, "table": table, "rows": rows,
+        "filtered": filtered, "blank": blank,
+    })
+
+
+def audit_plan(table: str, plan: TablePlan) -> None:
+    AUDIT.setdefault("tables", {})[table] = {
+        "insert": len(plan.insert_rows),
+        "update": len(plan.update_rows),
+    }
+
+
+def prune_logs(base: Path, retention_days: int) -> None:
+    if retention_days <= 0:
+        return
+    batas = datetime.now().timestamp() - retention_days * 86400
+    pola = [base.glob("dbio-*.log"), (base / "runs").glob("*.jsonl")]
+    for daftar in pola:
+        for path in daftar:
+            try:
+                if path.is_file() and path.stat().st_mtime < batas:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                continue
+
+
+def audit_write(settings: Settings, exit_code: int) -> None:
+    """Tulis log; kegagalan menulis log tidak boleh menggagalkan operasi."""
+    if not settings.log_enabled or AUDIT_STARTED is None:
+        return
+    try:
+        base = Path(settings.log_dir).expanduser()
+        runs = base / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+
+        selesai = datetime.now()
+        AUDIT["finished"] = selesai.isoformat(timespec="seconds")
+        AUDIT["duration_ms"] = int((selesai - AUDIT_STARTED).total_seconds() * 1000)
+        AUDIT["exit_code"] = exit_code
+
+        nama = f"{selesai.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}.jsonl"
+        (runs / nama).write_text(json.dumps(AUDIT, ensure_ascii=False) + "\n", encoding="utf-8")
+
+        tabel = ", ".join(
+            f"{name}:+{info['insert']}/~{info['update']}"
+            for name, info in (AUDIT.get("tables") or {}).items())
+        status = "OK" if exit_code == 0 else f"GAGAL({exit_code})"
+        baris = (f"[{AUDIT['started']}] {AUDIT['command']} "
+                 f"{AUDIT['connection'].get('schema') or '-'} {tabel} - {status} "
+                 f"({AUDIT['duration_ms']} ms)\n")
+        if AUDIT.get("error"):
+            baris += f"    error: {str(AUDIT['error']).splitlines()[0]}\n"
+        harian = base / f"dbio-{selesai.strftime('%Y-%m-%d')}.log"
+        with harian.open("a", encoding="utf-8") as handle:
+            handle.write(baris)
+
+        prune_logs(base, settings.log_retention_days)
+    except (OSError, ValueError):
+        pass
 
 
 # --------------------------------------------------------------------------- #
@@ -1376,6 +1498,7 @@ def cmd_import(args, file_specs: list[FileSpec], settings: Settings,
             if blank:
                 info.append(f"{blank} baris kosong")
             print(f"{file_spec.path.name} -> {table}: {', '.join(info)}")
+            audit_file(file_spec.path.name, table, len(prepared), skipped_filter, blank)
             notes[table] = file_notes
 
         # 2. duplikat dalam batch
@@ -1394,6 +1517,7 @@ def cmd_import(args, file_specs: list[FileSpec], settings: Settings,
 
         imported_rows[table] = rows
         plans[table] = build_table_plan(table, rows, columns_ref, settings)
+        audit_plan(table, plans[table])
 
     # 3. cek relasi
     ref_results = check_refs(refs, plans, imported_rows)
@@ -1442,6 +1566,8 @@ def cmd_import(args, file_specs: list[FileSpec], settings: Settings,
 
     if do_backup:
         path = backup_rows(plans, settings)
+        if path:
+            AUDIT["backup"] = str(path)
         print(f"\nBackup dibuat: {path}" if path else "\nTidak ada baris yang perlu dibackup.")
     elif has_updates:
         print("\nBackup dilewati.")
@@ -1507,6 +1633,7 @@ def cmd_check(args, file_specs: list[FileSpec], settings: Settings, refs: list[R
             if blank:
                 info.append(f"{blank} baris kosong")
             print(f"  {file_spec.path.name}: {', '.join(info)}")
+            audit_file(file_spec.path.name, table, len(prepared), skipped_filter, blank)
             for column, note in file_notes.items():
                 print(f"    normalisasi {column}: {note}")
 
@@ -1520,6 +1647,7 @@ def cmd_check(args, file_specs: list[FileSpec], settings: Settings, refs: list[R
 
         plan = build_table_plan(table, rows, columns_ref, settings)
         plans[table] = plan
+        audit_plan(table, plan)
         imported_rows[table] = rows
         print(f"  status: {len(plan.insert_rows)} INSERT, {len(plan.update_rows)} UPDATE")
         if plan.version_column:
@@ -1656,6 +1784,9 @@ def apply_profile(profile: dict) -> dict:
         RULES["version_column"] = version["column"]
 
     defaults = dict(profile.get("defaults") or {})
+    for key in ("log_enabled", "log_dir", "log_retention_days"):
+        if key in profile:
+            defaults[key] = profile[key]
     if profile.get("staging_schema"):
         defaults["staging_schema"] = profile["staging_schema"]
     if "preflight" in profile:
@@ -1714,6 +1845,12 @@ def merge_settings(args, config: dict, profile_defaults: dict) -> Settings:
         settings.staging_schema = config["staging_schema"]
     if "preflight" in config:
         settings.preflight = bool(config["preflight"])
+    if "log_enabled" in config:
+        settings.log_enabled = bool(config["log_enabled"])
+    if "log_dir" in config:
+        settings.log_dir = Path(config["log_dir"]).expanduser()
+    if "log_retention_days" in config:
+        settings.log_retention_days = int(config["log_retention_days"])
 
     if args.schema is not None:
         settings.schema = args.schema
@@ -1743,6 +1880,12 @@ def merge_settings(args, config: dict, profile_defaults: dict) -> Settings:
         settings.staging_schema = args.staging_schema
     if args.preflight is not None:
         settings.preflight = args.preflight
+    if args.log_dir:
+        settings.log_dir = Path(args.log_dir).expanduser()
+    if args.log_enabled is not None:
+        settings.log_enabled = args.log_enabled
+    if args.log_retention_days is not None:
+        settings.log_retention_days = args.log_retention_days
 
     if settings.backup not in ("ask", "always", "never"):
         raise DbioError(f"backup harus ask/always/never, bukan {settings.backup!r}")
@@ -1752,9 +1895,28 @@ def merge_settings(args, config: dict, profile_defaults: dict) -> Settings:
         raise DbioError(f"fast harus auto/always/never, bukan {settings.fast!r}")
     if settings.fast_threshold < 0:
         raise DbioError("fast_threshold tidak boleh negatif")
+    if settings.log_retention_days < 0:
+        raise DbioError("log_retention_days tidak boleh negatif")
+    settings.log_dir = Path(settings.log_dir).expanduser()
     if not settings.schema:
         settings.schema = CFG["schema"]
     settings.backup_dir = Path(settings.backup_dir).expanduser()
+    return settings
+
+
+def settings_for_logging(args, profile_defaults: dict) -> Settings:
+    """Settings minimal untuk perintah restore (tanpa job config)."""
+    settings = Settings()
+    for key, value in (profile_defaults or {}).items():
+        if hasattr(settings, key) and value is not None:
+            setattr(settings, key, value)
+    if getattr(args, "log_dir", None):
+        settings.log_dir = Path(args.log_dir).expanduser()
+    if getattr(args, "log_enabled", None) is not None:
+        settings.log_enabled = args.log_enabled
+    if getattr(args, "log_retention_days", None) is not None:
+        settings.log_retention_days = args.log_retention_days
+    settings.log_dir = Path(settings.log_dir).expanduser()
     return settings
 
 
@@ -1832,6 +1994,12 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
                         help="pakai schema staging yang sudah ada (tanpa CREATE/DROP DATABASE)")
     parser.add_argument("--no-preflight", dest="preflight", action="store_false", default=None,
                         help="lewati pemeriksaan izin sebelum staging")
+    parser.add_argument("--log-dir", default=None, metavar="DIR",
+                        help="folder log eksekusi (default ~/.local/state/dbio)")
+    parser.add_argument("--no-log", dest="log_enabled", action="store_false", default=None,
+                        help="jangan tulis log eksekusi")
+    parser.add_argument("--log-retention-days", type=int, default=None,
+                        help="umur maksimal log (default 30 hari)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1869,6 +2037,9 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("--yes", action="store_true", help="lewati konfirmasi")
     restore.add_argument("--no-preflight", dest="preflight", action="store_false", default=True,
                          help="lewati pemeriksaan izin restore")
+    restore.add_argument("--log-dir", default=None, metavar="DIR")
+    restore.add_argument("--no-log", dest="log_enabled", action="store_false", default=None)
+    restore.add_argument("--log-retention-days", type=int, default=None)
     restore.add_argument("--container", default=None)
     restore.add_argument("--user", default=None)
     restore.add_argument("--password", default=None)
@@ -1903,7 +2074,17 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "restore":
             validate_connection()
-            return cmd_restore(args)
+            log_settings = settings_for_logging(args, profile_defaults)
+            audit_start(args, log_settings, profile)
+            exit_code = 1
+            try:
+                exit_code = cmd_restore(args)
+                return exit_code
+            except DbioError as error:
+                AUDIT["error"] = str(error)
+                raise
+            finally:
+                audit_write(log_settings, exit_code)
 
         config = {}
         config_dir = Path.cwd()
@@ -1926,15 +2107,23 @@ def main(argv: list[str] | None = None) -> int:
         refs = load_refs_from_config(config, settings.ref_mode)
         refs.extend(parse_ref(raw, settings.ref_mode) for raw in (args.ref or []))
 
+        audit_start(args, settings, profile)
+        exit_code = 1
         try:
             if args.command == "check":
-                return cmd_check(args, file_specs, settings, refs)
-            return cmd_import(args, file_specs, settings, refs)
+                exit_code = cmd_check(args, file_specs, settings, refs)
+            else:
+                exit_code = cmd_import(args, file_specs, settings, refs)
+            return exit_code
+        except DbioError as error:
+            AUDIT["error"] = str(error)
+            raise
         finally:
             try:
                 cleanup_staging()
             except DbioError:
                 pass
+            audit_write(settings, exit_code)
     except DbioError as error:
         print(f"\nGAGAL: {error}")
         return 1

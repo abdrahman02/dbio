@@ -70,6 +70,9 @@ Kredensial **tidak pernah** ditanam di kode. Semua lewat profil.
     "empty_unique_varchar": "keep"
   },
   "version": { "column": null, "pattern": null },
+  "log_dir": "~/.local/state/dbio",
+  "log_retention_days": 30,
+  "log_enabled": true,
   "defaults": {
     "atomic": true,
     "backup": "ask",
@@ -152,6 +155,9 @@ dbio restore ~/backups/db/backup_*.sql --plan-only
 | `--ref-mode fail\|warn` | `fail` | Perilaku relasi yatim |
 | `--staging-schema NAMA` | – | Pakai schema staging yang sudah ada (tanpa `CREATE/DROP DATABASE`) |
 | `--no-preflight` | mati | Lewati pemeriksaan izin sebelum staging/restore |
+| `--log-dir DIR` | `~/.local/state/dbio` | Lokasi log eksekusi |
+| `--no-log` | mati | Jangan tulis log |
+| `--log-retention-days N` | `30` | Umur maksimal file log |
 | `--backup` / `--no-backup` | profil | Backup baris yang ditimpa |
 | `--backup-dir DIR` | `~/backups/db` | Lokasi backup |
 | `--retention-days N` | `60` | Retensi backup |
@@ -258,7 +264,29 @@ dbio restore ~/backups/db/backup_20261205_145315.sql --yes
 
 ---
 
-## 11. Job config
+## 11. Log eksekusi
+
+Setiap eksekusi dicatat ke `~/.local/state/dbio/` (dapat diubah):
+
+```
+~/.local/state/dbio/
+├── dbio-2026-12-05.log              # ringkasan harian, mudah dibaca
+└── runs/20261205_204913_93407.jsonl # detail satu eksekusi (JSON)
+```
+
+Isi catatan: versi, waktu & durasi, perintah, profil, koneksi (backend,
+container/host, schema, user), file & tabel, jumlah INSERT/UPDATE, path backup,
+exit code, dan pesan error.
+
+Keamanan:
+
+- Password **tidak pernah** ditulis; argumen `--password` disamarkan menjadi `***`.
+- Log disimpan lokal, bukan di repo.
+- Retensi default 30 hari (`--log-retention-days`), file lama dipangkas otomatis.
+
+Matikan dengan `--no-log` atau `"log_enabled": false` di profil.
+
+## 12. Job config
 
 ```json
 {
@@ -282,7 +310,7 @@ Path relatif dihitung dari folder file config.
 
 ---
 
-## 12. Exit code
+## 13. Exit code
 
 | Kode | Arti |
 |---|---|
@@ -292,17 +320,17 @@ Path relatif dihitung dari folder file config.
 
 ---
 
-## 13. Unit test
+## 14. Unit test
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-Saat ini 22 tes (termasuk parser izin dan normalisasi).
+Saat ini 24 tes (termasuk parser izin dan normalisasi).
 
 ---
 
-## 14. Batasan & rencana
+## 15. Batasan & rencana
 
 - Hanya PK tunggal.
 - Belum ada log audit eksekusi.
@@ -311,6 +339,6 @@ Saat ini 22 tes (termasuk parser izin dan normalisasi).
 
 ---
 
-## 15. Lisensi
+## 16. Lisensi
 
 Belum ditentukan.

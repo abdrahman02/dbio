@@ -6,6 +6,13 @@ dan [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Log eksekusi di `~/.local/state/dbio/`: ringkasan harian dan JSON per run.
+- Opsi `--log-dir`, `--no-log`, `--log-retention-days`; field profil
+  `log_dir`, `log_enabled`, `log_retention_days`.
+- Password disamarkan dari argumen yang dicatat.
+
 ## [2.3.0] - 2026-12-05
 
 ### Added
