@@ -422,4 +422,4 @@ Saat ini 25 tes (termasuk parser izin dan normalisasi).
 
 ## 16. Lisensi
 
-Belum ditentukan.
+[MIT License](LICENSE) © 2026 M. Abdul Rahman.

@@ -9,6 +9,7 @@ description = "Import CSV ke MariaDB dengan aman: validasi, staging, guard versi
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "M. Abdul Rahman" }]
+license = { text = "MIT" }
 dependencies = []
 
 [project.scripts]

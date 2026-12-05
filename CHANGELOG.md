@@ -16,6 +16,7 @@ dan [Semantic Versioning](https://semver.org/).
 - Wizard konfigurasi interaktif dan non-interaktif (config + profil, chmod 600).
 - Opsi `uninstall.sh`: `--version`, `--list`, `--all`, `--purge`, `--yes`.
 - Opsi `install.sh`: `--add-profile`, `--list-profiles`.
+- MIT License (`LICENSE`) dan metadata lisensi di `pyproject.toml`.
 
 ### Changed
 
