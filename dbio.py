@@ -41,6 +41,7 @@ INT_BITS = {"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "bigint": 
 NUMERIC = set(INT_BITS) | {"double", "float", "decimal"}
 
 STAGING = "tmp_imp"
+STAGING_STATE: dict = {"schema": STAGING, "owns_schema": True, "map": {}}
 FAST_THRESHOLD = 5000
 
 # Nilai koneksi TIDAK punya default: semuanya datang dari profil/CLI/env.
@@ -93,7 +94,7 @@ def _dump_command(table: str, where: str) -> list[str]:
     base = _docker_prefix() + ["mysqldump"] if CFG["backend"] == "docker" else ["mysqldump"]
     command = base + [f"-u{CFG['user']}", CFG["schema"], table,
                       "--no-create-info", "--complete-insert", "--skip-add-locks",
-                      f"--where={where}"]
+                      "--skip-disable-keys", f"--where={where}"]
     if CFG["backend"] != "docker":
         if CFG["host"]:
             command[1:1] = ["-h", str(CFG["host"])]
@@ -544,6 +545,8 @@ class Settings:
     ref_mode: str = "fail"
     fast: str = "auto"
     fast_threshold: int = FAST_THRESHOLD
+    staging_schema: str | None = None
+    preflight: bool = True
 
 
 @dataclass
@@ -571,7 +574,7 @@ class RefResult:
 # --------------------------------------------------------------------------- #
 CONFIG_FIELDS = {"schema", "atomic", "backup", "backup_dir", "retention_days",
                  "guard_version", "on_duplicate", "chunk", "confirm", "files", "refs",
-                 "fast", "fast_threshold"}
+                 "fast", "fast_threshold", "staging_schema", "preflight"}
 
 
 def load_config(path: Path) -> dict:
@@ -840,7 +843,7 @@ def load_fast(table: str, rows: list[Row], columns: list[str]) -> None:
     try:
         column_sql = ", ".join(f"`{c}`" for c in columns)
         statement = (
-            f"LOAD DATA LOCAL INFILE '{remote}' INTO TABLE {STAGING}.{table} "
+            f"LOAD DATA LOCAL INFILE '{remote}' INTO TABLE {staging_ref(table)} "
             "CHARACTER SET utf8mb4 "
             "FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '\"' ESCAPED BY '\\\\' "
             "LINES TERMINATED BY '\\n' "
@@ -859,10 +862,59 @@ def load_fast(table: str, rows: list[Row], columns: list[str]) -> None:
                            capture_output=True)
 
 
+def staging_ref(table: str) -> str:
+    physical = STAGING_STATE["map"].get(table, table)
+    return f"`{STAGING_STATE['schema']}`.`{physical}`"
+
+
+def staging_table_name(table: str) -> str:
+    if STAGING_STATE["owns_schema"]:
+        return table
+    return f"tmp_{table}_{os.getpid()}"
+
+
+def staging_schema_exists(name: str) -> bool:
+    found = mysql("SELECT COUNT(*) FROM information_schema.SCHEMATA "
+                  f"WHERE SCHEMA_NAME={sql_quote(name)}").strip()
+    return found == "1"
+
+
+def prepare_staging(settings: Settings) -> None:
+    state = STAGING_STATE
+    state["map"] = {}
+    target = settings.staging_schema
+    if target:
+        if not staging_schema_exists(target):
+            raise DbioError(
+                f"staging schema {target!r} tidak ditemukan atau tidak bisa diakses.\n"
+                f"Minta admin: CREATE DATABASE `{target}`; "
+                f"lalu beri izin CREATE, DROP, INSERT, SELECT, UPDATE, DELETE "
+                f"pada `{target}`.*")
+        state.update(schema=target, owns_schema=False)
+    else:
+        mysql(f"DROP DATABASE IF EXISTS `{STAGING}`; CREATE DATABASE `{STAGING}`;")
+        state.update(schema=STAGING, owns_schema=True)
+
+
+def cleanup_staging() -> None:
+    state = STAGING_STATE
+    try:
+        if state["owns_schema"]:
+            mysql(f"DROP DATABASE IF EXISTS `{state['schema']}`;")
+        else:
+            for physical in state["map"].values():
+                mysql(f"DROP TABLE IF EXISTS `{state['schema']}`.`{physical}`;")
+    finally:
+        state["map"] = {}
+        state["schema"] = STAGING
+        state["owns_schema"] = True
+
+
 def load_staging(plans: dict[str, TablePlan], settings: Settings) -> None:
-    mysql(f"DROP DATABASE IF EXISTS {STAGING}; CREATE DATABASE {STAGING};")
+    prepare_staging(settings)
     for table, plan in plans.items():
-        mysql(f"CREATE TABLE {STAGING}.{table} LIKE {CFG['schema']}.{table};")
+        STAGING_STATE["map"][table] = staging_table_name(table)
+        mysql(f"CREATE TABLE {staging_ref(table)} LIKE `{CFG['schema']}`.`{table}`;")
         rows = plan.insert_rows + plan.update_rows
         if not rows:
             continue
@@ -875,15 +927,15 @@ def load_staging(plans: dict[str, TablePlan], settings: Settings) -> None:
             column_sql = ", ".join(f"`{c}`" for c in columns)
             for chunk in chunked(rows, settings.chunk):
                 tuples = ["(" + ",".join(sql_literal(row.values[c]) for c in columns) + ")" for row in chunk]
-                mysql(f"INSERT INTO {STAGING}.{table} ({column_sql}) VALUES\n" + ",\n".join(tuples) + ";")
+                mysql(f"INSERT INTO {staging_ref(table)} ({column_sql}) VALUES\n" + ",\n".join(tuples) + ";")
             print(f"   staging {table}: {len(rows)} baris (INSERT)")
 
-        staged = int(mysql(f"SELECT COUNT(*) FROM {STAGING}.{table};").strip())
+        staged = int(mysql(f"SELECT COUNT(*) FROM {staging_ref(table)};").strip())
         if staged != len(rows):
             raise DbioError(f"{table}: staging berisi {staged} baris, seharusnya {len(rows)}")
 
         diffs = compare_rows(
-            mysql(f"SELECT * FROM {STAGING}.{table} ORDER BY `{plan.pk}`;"),
+            mysql(f"SELECT * FROM {staging_ref(table)} ORDER BY `{plan.pk}`;"),
             columns, plan.spec, rows, plan.pk)
         if diffs:
             raise DbioError(f"{table}: {diffs} sel berbeda antara CSV dan staging")
@@ -1079,6 +1131,18 @@ def restore_plan(sql_path: Path) -> tuple[dict, dict, list[str]]:
     return manifest, existing, lines + [""] + [f"  PERINGATAN: {w}" for w in warnings]
 
 
+RESTORE_NOISE_RE = re.compile(
+    r"^/\*!40000 ALTER TABLE .* (?:DISABLE|ENABLE) KEYS \*/;\s*$"
+    r"|^LOCK TABLES .*;$"
+    r"|^UNLOCK TABLES;$",
+    re.MULTILINE)
+
+
+def sanitize_backup_script(script: str) -> str:
+    """Buang statement yang butuh izin tambahan (ALTER/LOCK) saat restore."""
+    return RESTORE_NOISE_RE.sub("", script)
+
+
 def cmd_restore(args) -> int:
     sql_path = args.file.expanduser()
     if not sql_path.exists():
@@ -1089,6 +1153,9 @@ def cmd_restore(args) -> int:
     print("Rencana perubahan")
     for line in lines:
         print(line)
+
+    if getattr(args, "preflight", True):
+        check_restore_privileges(manifest)
 
     if args.plan_only:
         print("\n(plan-only: tidak ada yang diubah)")
@@ -1103,7 +1170,7 @@ def cmd_restore(args) -> int:
             return 1
 
     with sql_path.open("r", encoding="utf-8") as handle:
-        script = handle.read()
+        script = sanitize_backup_script(handle.read())
 
     # Hapus dulu PK yang akan dipulihkan, lalu jalankan INSERT dari backup.
     # Semua dalam satu transaksi agar gagal di tengah tidak menyisakan data separuh.
@@ -1125,6 +1192,138 @@ def cmd_restore(args) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# preflight izin
+# --------------------------------------------------------------------------- #
+GRANT_RE = re.compile(r"^GRANT\s+(.+?)\s+ON\s+(.+?)\s+TO\s+", re.IGNORECASE)
+GRANT_DB_RE = re.compile(r"^`([^`]+)`\.\*$")
+GRANT_TABLE_RE = re.compile(r"^`([^`]+)`\.`([^`]+)`$")
+
+
+@dataclass
+class Grant:
+    privileges: set[str]
+    scope: str
+    database: str | None = None
+    table: str | None = None
+
+
+def parse_grants(text: str) -> list[Grant]:
+    grants: list[Grant] = []
+    for raw_line in text.splitlines():
+        match = GRANT_RE.match(raw_line.strip())
+        if not match:
+            continue
+        priv_text, object_text = match.group(1), match.group(2)
+        privileges = {p.strip().upper() for p in priv_text.split(",") if p.strip()}
+        if "ALL PRIVILEGES" in privileges or "ALL" in privileges:
+            privileges = {"ALL"}
+        object_text = object_text.strip()
+
+        if object_text in ("*.*", "`*`.`*`"):
+            grants.append(Grant(privileges, "global"))
+            continue
+
+        db_match = GRANT_DB_RE.match(object_text) or re.match(r"^([^.`]+)\.\*$", object_text)
+        if db_match:
+            grants.append(Grant(privileges, "db", db_match.group(1)))
+            continue
+
+        table_match = GRANT_TABLE_RE.match(object_text) or re.match(r"^([^.`]+)\.([^.`]+)$", object_text)
+        if table_match:
+            grants.append(Grant(privileges, "table", table_match.group(1), table_match.group(2)))
+    return grants
+
+
+def has_privilege(grants: list[Grant], privilege: str, database: str,
+                  table: str | None = None) -> bool:
+    for grant in grants:
+        if "ALL" not in grant.privileges and privilege not in grant.privileges:
+            continue
+        if grant.scope == "global":
+            return True
+        if grant.scope == "db" and grant.database == database:
+            return True
+        if grant.scope == "table" and grant.database == database and (
+                table is None or grant.table == table):
+            return True
+    return False
+
+
+def account_label() -> str:
+    current = mysql("SELECT CURRENT_USER()").strip()
+    user, _, host = current.partition("@")
+    return f"'{user}'@'{host}'"
+
+
+def check_privileges(settings: Settings, plans: dict[str, TablePlan]) -> None:
+    """Pastikan izin staging dan tabel target cukup, sebelum menulis apa pun."""
+    if not settings.preflight:
+        return
+    try:
+        grants = parse_grants(mysql("SHOW GRANTS FOR CURRENT_USER()"))
+    except DbioError:
+        print("   peringatan: SHOW GRANTS gagal dibaca; preflight dilewati")
+        return
+    if not grants:
+        print("   peringatan: format SHOW GRANTS tidak dikenali; preflight dilewati")
+        return
+
+    staging = settings.staging_schema or STAGING
+    if settings.staging_schema and not staging_schema_exists(staging):
+        raise DbioError(
+            f"staging schema {staging!r} tidak ditemukan atau tidak bisa diakses.\n"
+            f"Minta admin: CREATE DATABASE `{staging}`; "
+            f"lalu beri izin CREATE, DROP, INSERT, SELECT, UPDATE, DELETE pada `{staging}`.*")
+    needed = ["CREATE", "DROP", "INSERT", "SELECT", "UPDATE", "DELETE"]
+    missing_staging = [p for p in needed if not has_privilege(grants, p, staging)]
+
+    missing_target: dict[str, list[str]] = {}
+    for table, plan in plans.items():
+        need = ["SELECT"]
+        if plan.insert_rows:
+            need.append("INSERT")
+        if plan.update_rows:
+            need.append("UPDATE")
+        missing = [p for p in need if not has_privilege(grants, p, CFG["schema"], table)]
+        if missing:
+            missing_target[table] = missing
+
+    if not missing_staging and not missing_target:
+        return
+
+    account = account_label()
+    lines = ["izin database kurang untuk menjalankan import."]
+    if missing_staging:
+        lines.append(f"  staging `{staging}`: butuh {', '.join(missing_staging)}")
+        lines.append(f"    GRANT {', '.join(missing_staging)} ON `{staging}`.* TO {account};")
+    for table, missing in missing_target.items():
+        lines.append(f"  tabel `{CFG['schema']}`.`{table}`: butuh {', '.join(missing)}")
+        lines.append(f"    GRANT {', '.join(missing)} ON `{CFG['schema']}`.`{table}` TO {account};")
+    lines.append("Alternatif: minta admin menyiapkan schema staging, lalu pakai --staging-schema.")
+    raise DbioError("\n".join(lines))
+
+
+def check_restore_privileges(manifest: dict) -> None:
+    try:
+        grants = parse_grants(mysql("SHOW GRANTS FOR CURRENT_USER()"))
+    except DbioError:
+        return
+    if not grants:
+        return
+    account = account_label()
+    lines = []
+    for entry in manifest["tables"]:
+        table = entry["table"]
+        need = ["SELECT", "INSERT", "DELETE"]
+        missing = [p for p in need if not has_privilege(grants, p, CFG["schema"], table)]
+        if missing:
+            lines.append(f"  tabel `{CFG['schema']}`.`{table}`: butuh {', '.join(missing)}")
+            lines.append(f"    GRANT {', '.join(missing)} ON `{CFG['schema']}`.`{table}` TO {account};")
+    if lines:
+        raise DbioError("izin database kurang untuk restore.\n" + "\n".join(lines))
+
+
+# --------------------------------------------------------------------------- #
 # apply
 # --------------------------------------------------------------------------- #
 def build_apply_statements(plans: dict[str, TablePlan]) -> list[str]:
@@ -1136,11 +1335,11 @@ def build_apply_statements(plans: dict[str, TablePlan]) -> list[str]:
         if plan.update_rows:
             set_clause = ", ".join(f"d.`{c}` = s.`{c}`" for c in columns if c != plan.pk)
             statements.append(
-                f"UPDATE {CFG['schema']}.{table} AS d JOIN {STAGING}.{table} AS s "
+                f"UPDATE `{CFG['schema']}`.`{table}` AS d JOIN {staging_ref(table)} AS s "
                 f"ON d.`{plan.pk}` = s.`{plan.pk}` SET {set_clause};")
         if plan.insert_rows:
             statements.append(
-                f"INSERT INTO {CFG['schema']}.{table} SELECT s.* FROM {STAGING}.{table} AS s "
+                f"INSERT INTO `{CFG['schema']}`.`{table}` SELECT s.* FROM {staging_ref(table)} AS s "
                 f"LEFT JOIN {CFG['schema']}.{table} AS d ON d.`{plan.pk}` = s.`{plan.pk}` "
                 f"WHERE d.`{plan.pk}` IS NULL;")
     return statements
@@ -1199,7 +1398,8 @@ def cmd_import(args, file_specs: list[FileSpec], settings: Settings,
     # 3. cek relasi
     ref_results = check_refs(refs, plans, imported_rows)
 
-    # 4. staging + verifikasi
+    # 4. preflight izin + staging + verifikasi
+    check_privileges(settings, plans)
     load_staging(plans, settings)
 
     # 5. pratinjau
@@ -1454,7 +1654,13 @@ def apply_profile(profile: dict) -> dict:
         RULES["version_pattern"] = version["pattern"]
     if "column" in version:
         RULES["version_column"] = version["column"]
-    return profile.get("defaults") or {}
+
+    defaults = dict(profile.get("defaults") or {})
+    if profile.get("staging_schema"):
+        defaults["staging_schema"] = profile["staging_schema"]
+    if "preflight" in profile:
+        defaults["preflight"] = profile["preflight"]
+    return defaults
 
 
 def apply_environment() -> None:
@@ -1504,6 +1710,10 @@ def merge_settings(args, config: dict, profile_defaults: dict) -> Settings:
         settings.fast = config["fast"]
     if "fast_threshold" in config:
         settings.fast_threshold = int(config["fast_threshold"])
+    if "staging_schema" in config:
+        settings.staging_schema = config["staging_schema"]
+    if "preflight" in config:
+        settings.preflight = bool(config["preflight"])
 
     if args.schema is not None:
         settings.schema = args.schema
@@ -1529,6 +1739,10 @@ def merge_settings(args, config: dict, profile_defaults: dict) -> Settings:
         settings.fast = args.fast_mode
     if args.fast_threshold is not None:
         settings.fast_threshold = args.fast_threshold
+    if args.staging_schema:
+        settings.staging_schema = args.staging_schema
+    if args.preflight is not None:
+        settings.preflight = args.preflight
 
     if settings.backup not in ("ask", "always", "never"):
         raise DbioError(f"backup harus ask/always/never, bukan {settings.backup!r}")
@@ -1614,6 +1828,10 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
                         help="ambang baris untuk otomatis LOAD DATA (default 5000)")
     parser.add_argument("--ref-mode", choices=["fail", "warn"], default="fail")
     parser.add_argument("--no-confirm", action="store_true", help="jangan minta konfirmasi")
+    parser.add_argument("--staging-schema", default=None, metavar="NAMA",
+                        help="pakai schema staging yang sudah ada (tanpa CREATE/DROP DATABASE)")
+    parser.add_argument("--no-preflight", dest="preflight", action="store_false", default=None,
+                        help="lewati pemeriksaan izin sebelum staging")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1649,6 +1867,8 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("--port", type=int, default=None)
     restore.add_argument("--schema", default=None)
     restore.add_argument("--yes", action="store_true", help="lewati konfirmasi")
+    restore.add_argument("--no-preflight", dest="preflight", action="store_false", default=True,
+                         help="lewati pemeriksaan izin restore")
     restore.add_argument("--container", default=None)
     restore.add_argument("--user", default=None)
     restore.add_argument("--password", default=None)
@@ -1712,7 +1932,7 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_import(args, file_specs, settings, refs)
         finally:
             try:
-                mysql(f"DROP DATABASE IF EXISTS {STAGING};")
+                cleanup_staging()
             except DbioError:
                 pass
     except DbioError as error:
