@@ -5,7 +5,9 @@ Jalankan:
     python3 -m unittest discover -s ~/Projects/dbio/tests -v
 """
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -175,6 +177,30 @@ class TestGrants(unittest.TestCase):
 
     def test_format_tidak_dikenal(self):
         self.assertEqual(dbio.parse_grants("bukan grant"), [])
+
+
+class TestAudit(unittest.TestCase):
+    def test_sanitize_argv(self):
+        hasil = dbio.sanitize_argv(
+            ["import", "--password", "rahasia", "--map", "x.csv=y"])
+        self.assertNotIn("rahasia", hasil)
+        self.assertEqual(hasil[2], "***")
+        hasil = dbio.sanitize_argv(["--password=rahasia", "check"])
+        self.assertEqual(hasil[0], "--password=***")
+
+    def test_prune_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            runs = base / "runs"
+            runs.mkdir()
+            lama = runs / "lama.jsonl"
+            lama.write_text("{}")
+            os.utime(lama, (0, 0))
+            baru = runs / "baru.jsonl"
+            baru.write_text("{}")
+            dbio.prune_logs(base, 30)
+            self.assertFalse(lama.exists())
+            self.assertTrue(baru.exists())
 
 
 if __name__ == "__main__":
