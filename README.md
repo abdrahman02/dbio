@@ -34,6 +34,39 @@ bash uninstall.sh        # menghapus launcher saja
 Tanpa pip/pipx. `pyproject.toml` disediakan bila nanti ingin dipasang lewat pip
 (`pipx install -e .`), tapi tidak wajib.
 
+Launcher memakai `python -m dbio`. Saat menjalankan dari sumber:
+
+```bash
+python3 -m dbio --version
+python3 dbio.py --version     # shim kompatibilitas
+```
+
+### Struktur paket
+
+```
+dbio/
+├── __init__.py     # versi + re-export
+├── __main__.py     # entry point `python -m dbio`
+├── cli.py          # argparse + orkestrasi perintah
+├── config.py       # profil, settings, merge
+├── connection.py   # backend docker / mysql-cli
+├── schema.py       # kolom, index, PK, kolom versi
+├── normalize.py    # aturan normalisasi
+├── filters.py      # parser `where`
+├── reader.py       # baca CSV
+├── duplicates.py   # deteksi duplikat batch
+├── planner.py      # rencana, guard versi, relasi
+├── staging.py      # INSERT / LOAD DATA + verifikasi
+├── privileges.py   # preflight izin
+├── backup.py       # backup & restore
+├── applier.py      # terapkan ke tabel asli
+├── audit.py        # log eksekusi
+├── models.py       # dataclass bersama
+├── errors.py       # DbioError
+└── version.py      # sumber versi
+dbio.py             # shim kompatibilitas
+```
+
 ---
 
 ## 3. Profil & koneksi
@@ -326,16 +359,17 @@ Path relatif dihitung dari folder file config.
 python3 -m unittest discover -s tests -v
 ```
 
-Saat ini 24 tes (termasuk parser izin dan normalisasi).
+Saat ini 25 tes (termasuk parser izin dan normalisasi).
 
 ---
 
 ## 15. Batasan & rencana
 
 - Hanya PK tunggal.
-- Belum ada log audit eksekusi.
-- Kode masih satu modul; modularisasi direncanakan.
 - `LOAD DATA` butuh `local_infile=ON`.
+- Satu `--config` per pemanggilan.
+- Installer wizard (`--update`, `--check`) belum tersedia.
+- `dbio.py` di root hanya shim; kode utama ada di paket `dbio/`.
 
 ---
 

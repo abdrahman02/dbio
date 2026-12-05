@@ -6,6 +6,7 @@ Jalankan:
 """
 
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -201,6 +202,16 @@ class TestAudit(unittest.TestCase):
             dbio.prune_logs(base, 30)
             self.assertFalse(lama.exists())
             self.assertTrue(baru.exists())
+
+
+class TestVersi(unittest.TestCase):
+    def test_versi_konsisten_dengan_pyproject(self):
+        root = Path(__file__).resolve().parents[1]
+        isi = (root / "pyproject.toml").read_text(encoding="utf-8")
+        cocok = re.search(r'^version = "([^"]+)"', isi, re.MULTILINE)
+        self.assertIsNotNone(cocok)
+        self.assertEqual(dbio.VERSION, cocok.group(1))
+        self.assertEqual(dbio.__version__, dbio.VERSION)
 
 
 if __name__ == "__main__":

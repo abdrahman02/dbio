@@ -21,12 +21,13 @@ PY
 mkdir -p "${BIN_DIR}"
 cat > "${LAUNCHER}" <<EOF
 #!/usr/bin/env bash
-exec python3 "${TOOL_DIR}/dbio.py" "\$@"
+# managed-by: dbio-install
+exec env PYTHONPATH="${TOOL_DIR}${PYTHONPATH:+:$PYTHONPATH}" python3 -m dbio "\$@"
 EOF
 chmod +x "${LAUNCHER}"
 
 echo "Terpasang: ${LAUNCHER}"
-echo "Target   : ${TOOL_DIR}/dbio.py"
+echo "Target   : ${TOOL_DIR}/dbio (paket)"
 "${LAUNCHER}" --version
 
 case ":${PATH}:" in
